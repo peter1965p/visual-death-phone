@@ -1,4 +1,5 @@
 """Visual Death Phone Agent – Arbeitsplatz des Call-Center-Agenten (Oberflächen-Entwurf mit Demo-Daten)."""
+import json
 import sys
 import time
 from pathlib import Path
@@ -24,8 +25,18 @@ ANRUFE = [("21.12. 09:14", "eingehend", "Beispiel Haustechnik GmbH", "0421 555 0
           ("20.12. 11:12", "verpasst", "unbekannt", "042094136", "support", "–", "–"),
           ("19.12. 14:41", "eingehend", "Beispiel Haustechnik GmbH", "0421 555 0123", "support", "02:30", "Peter")]
 
-# Leitungen, über die der Agent wählen kann: (Name, Nummer, angemeldet?) – Demo-Werte, später aus der Telefonanlage
-LEITUNGEN = [("Mobil · FritzBox", "0176 ••• ••61", True), ("Support · SIP-Trunk", "0421 555 0100", False)]
+def leitungen_laden(pfad=Path.home() / ".config" / "visual-death-phone" / "leitungen.json"):
+    """Die Leitungen des Agenten: (Name, Nummer, angemeldet?). Die echten Nummern stehen nur in dieser lokalen Datei, nie im Repo;
+    ohne Datei gibt es Demo-Werte. Später kommt die Liste live aus der Telefonanlage."""
+    try:
+        daten = json.loads(Path(pfad).read_text(encoding="utf-8"))
+        return [(str(n), str(z), bool(ok)) for n, z, ok in daten] or DEMO_LEITUNGEN
+    except (OSError, ValueError, TypeError):
+        return DEMO_LEITUNGEN
+
+
+DEMO_LEITUNGEN = [("Mobil · Demo", "0176 000 0000", True), ("Support · SIP-Trunk", "0421 555 0100", False)]
+LEITUNGEN = leitungen_laden()
 
 AGENTEN = [("Peter", "Bereit", "ok"), ("Sylvia", "Im Gespräch", "blau"), ("Agent 3", "Pause", "orange"),
            ("Agent 4", "Abgemeldet", "dim"), ("Agent 5", "Bereit", "ok")]
