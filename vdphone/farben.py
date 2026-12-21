@@ -37,7 +37,9 @@ QPushButton#bereit {{ border-color: {p['ok']}; color: {p['ok']}; font-weight: 70
 QPushButton#bereit:checked {{ background: {p['ok']}; color: {p['auf_orange']}; }}
 QPushButton#pause {{ border-color: {p['orange']}; color: {p['orange']}; font-weight: 700; }}
 QPushButton#pause:checked {{ background: {p['orange']}; color: {p['auf_orange']}; }}
-QPushButton#taste {{ padding: 6px 0; min-width: 44px; font-size: 15px; font-weight: 600; }}
+QPushButton#taste {{ padding: 6px 0; font-size: 16px; font-weight: 600; }}
+QPushButton#taste[an="true"], QPushButton#taste:pressed {{ background: {p['ok']}; color: {p['auf_orange']}; border-color: {p['ok']}; }}
+QLineEdit#wahl {{ font-size: 24px; font-family: "Noto Sans Mono", monospace; padding: 10px 14px; }}
 QLineEdit, QTextEdit {{ background: {p['feld']}; border: 1px solid {p['rand']}; border-radius: 8px; padding: 7px 10px; }}
 QLineEdit:focus, QTextEdit:focus {{ border-color: {p['blau']}; }}
 QTableWidget {{ background: {p['karte']}; border: 1px solid {p['rand']}; border-radius: 12px; gridline-color: {p['rand']}; }}

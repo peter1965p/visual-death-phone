@@ -3,8 +3,8 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QEvent, QRegularExpression, Qt, QTimer
+from PySide6.QtGui import QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
                                QWidget, QHeaderView, QAbstractItemView)
@@ -234,22 +234,103 @@ class Fenster(QWidget):
         k = karte()
         h = QHBoxLayout(k)
         h.setContentsMargins(16, 12, 16, 12)
-        h.addWidget(label("Wählen", "h2"))
+        h.setSpacing(14)
+        h.addWidget(label("Wählen", "h2"), 0, Qt.AlignTop)
         self.nummer = QLineEdit()
-        self.nummer.setPlaceholderText("Nummer eingeben oder aus der Kundenkarte klicken …")
-        h.addWidget(self.nummer, 1)
+        self.nummer.setObjectName("wahl")
+        self.nummer.setPlaceholderText("Nummer eingeben, auf dem Nummernblock tippen oder aus der Kundenkarte klicken …")
+        self.nummer.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9*#+ ()/-]*")))
+        self.nummer.installEventFilter(self)
+        h.addWidget(self.nummer, 1, Qt.AlignVCenter)
+        # Aufbau wie der Nummernblock einer Tastatur: 7 8 9 / 4 5 6 / 1 2 3 / 0 (doppelt breit), dazu * # ⌫ und die große Eingabetaste
+        self.tasten = {}
         g = QGridLayout()
-        g.setSpacing(4)
-        for i, t in enumerate("123456789*0#"):
-            b = QPushButton(t)
-            b.setObjectName("taste")
-            b.clicked.connect(lambda _=False, t=t: self.nummer.setText(self.nummer.text() + t))
-            g.addWidget(b, i // 6, i % 6)
+        g.setSpacing(5)
+
+        def taste(zeichen, schluessel, zeile, spalte, hoch=1, breit=1, name="taste"):
+            b = QPushButton(zeichen)
+            b.setObjectName(name)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setMinimumSize(56 * breit + 5 * (breit - 1), 40 * hoch + 5 * (hoch - 1))
+            b.pressed.connect(lambda s=schluessel: self._taste_an(s))
+            b.released.connect(lambda s=schluessel: self._klick(s))
+            self.tasten[schluessel] = b
+            g.addWidget(b, zeile, spalte, hoch, breit)
+            return b
+
+        for r, zeile in enumerate(("789", "456", "123")):
+            for c, z in enumerate(zeile):
+                taste(z, z, r, c)
+        taste("0", "0", 3, 0, breit=2)
+        taste("*", "*", 1, 3)
+        taste("#", "#", 3, 2)
+        taste("⌫", "weg", 0, 3)
+        self.b_waehlen = taste("Wählen", "wahl", 2, 3, hoch=2, name="primaer")
+        self.b_waehlen.setMinimumWidth(56)
         h.addLayout(g)
-        self.b_waehlen = QPushButton("Wählen")
-        self.b_waehlen.setObjectName("primaer")
-        h.addWidget(self.b_waehlen)
         return k
+
+    # ---------- Nummernblock ----------
+    NUMPAD = {Qt.Key_0: "0", Qt.Key_1: "1", Qt.Key_2: "2", Qt.Key_3: "3", Qt.Key_4: "4", Qt.Key_5: "5", Qt.Key_6: "6",
+              Qt.Key_7: "7", Qt.Key_8: "8", Qt.Key_9: "9", Qt.Key_Asterisk: "*", Qt.Key_NumberSign: "#"}
+
+    def _schluessel(self, ev):
+        """Welche Bildschirmtaste gehört zu dieser Tastaturtaste? (Nummernblock und obere Zahlenreihe)"""
+        k = ev.key()
+        if k in (Qt.Key_Enter, Qt.Key_Return):
+            return "wahl"
+        if k == Qt.Key_Backspace:
+            return "weg"
+        if k == Qt.Key_Slash and ev.modifiers() & Qt.KeypadModifier:
+            return "#"  # auf dem Nummernblock ist die Taste „/“ die Raute
+        return self.NUMPAD.get(k)
+
+    def _taste_an(self, s: str):
+        b = self.tasten.get(s)
+        if b is not None and b.objectName() == "taste":
+            b.setProperty("an", True)
+            b.style().unpolish(b)
+            b.style().polish(b)
+
+    def _taste_aus(self, s: str):
+        """Die Bildschirmtaste bleibt noch einen Moment grün und erlischt dann."""
+        b = self.tasten.get(s)
+        if b is not None and b.objectName() == "taste":
+            QTimer.singleShot(120, lambda: (b.setProperty("an", False), b.style().unpolish(b), b.style().polish(b)))
+
+    def _klick(self, s: str):
+        """Mausklick auf eine Bildschirmtaste."""
+        self._taste_aus(s)
+        if s == "weg":
+            self.nummer.setText(self.nummer.text()[:-1])
+        elif s != "wahl":
+            self.nummer.setText(self.nummer.text() + s)
+
+    def eventFilter(self, quelle, ev):
+        """Im Wählfeld: Tastendruck zeigt die Bildschirmtaste grün; das Zeichen tippt das Feld selbst."""
+        if quelle is self.nummer and ev.type() in (QEvent.KeyPress, QEvent.KeyRelease) and not ev.isAutoRepeat():
+            s = self._schluessel(ev)
+            if s and s != "wahl":
+                (self._taste_an if ev.type() == QEvent.KeyPress else self._taste_aus)(s)
+        return super().eventFilter(quelle, ev)
+
+    def keyPressEvent(self, ev):
+        """Liegt der Fokus nicht in einem Textfeld, tippt der Nummernblock ins Wählfeld."""
+        s = self._schluessel(ev)
+        if s and not ev.isAutoRepeat() and not isinstance(self.focusWidget(), (QLineEdit, QTextEdit)):
+            self._taste_an(s)
+            if s == "weg":
+                self.nummer.setText(self.nummer.text()[:-1])
+            elif s != "wahl":
+                self.nummer.setText(self.nummer.text() + s)
+            return
+        super().keyPressEvent(ev)
+
+    def keyReleaseEvent(self, ev):
+        s = self._schluessel(ev)
+        if s and not ev.isAutoRepeat():
+            self._taste_aus(s)
+        super().keyReleaseEvent(ev)
 
     # ---------- weitere Seiten ----------
     def _anrufliste(self) -> QWidget:
