@@ -2,16 +2,18 @@
 import json
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QRegularExpression, Qt, QTimer
+from PySide6.QtCore import QEvent, QRegularExpression, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QInputDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
                                QWidget, QHeaderView, QAbstractItemView)
 
 from . import einstellungen, engine
+from . import plexora as px
 from .seite_einstellungen import Einstellungen
 from .verlauf import Verlauf
 from .farben import PALETTEN, stil
@@ -99,8 +101,15 @@ def zeit(s: int) -> str:
 
 
 class Fenster(QWidget):
-    def __init__(self, telefon=None, leitungsliste=None, kontakte=None, verlauf=None):
+    _treffer = Signal(str, object)      # Nummer, Kundenkarte aus Plexora (oder None) – kommt aus einem Hintergrundfaden
+    _gemeldet = Signal(list)            # Zeilen der Anrufliste, die Plexora angenommen hat
+    _px_ergebnis = Signal(str)          # Ergebnis von „Verbindung testen“
+
+    def __init__(self, telefon=None, leitungsliste=None, kontakte=None, verlauf=None, plexora=None):
         super().__init__()
+        self.plexora = plexora                      # Verbindung zu Plexora (px.Plexora) oder None
+        self.px_treffer = {}                        # bereinigte Nummer -> Kundenkarte aus Plexora
+        self.px_laeuft = False                      # läuft gerade eine Übermittlung?
         self.telefon = telefon                      # None = Demo ohne Telefon
         self.live = telefon is not None
         self.leitungsliste = leitungsliste or DEMO_LEITUNGEN
@@ -133,6 +142,17 @@ class Fenster(QWidget):
         self.seiten.addWidget(self._platzhalter("Kontakte", "Kommt: Kontakte aus Plexora und dem Telefonbuch der FritzBox."))
         self.einst = Einstellungen(einstellungen.laden())
         self.einst.uebernehmen.connect(self._audio_uebernehmen)
+        self.einst.plexora_speichern.connect(self._px_speichern)
+        self.einst.plexora_testen.connect(self._px_testen)
+        self.einst.plexora_entfernen.connect(self._px_entfernen)
+        self._treffer.connect(self._treffer_da)
+        self._gemeldet.connect(self._px_fertig)
+        self._px_ergebnis.connect(self.einst.plexora_meldung)
+        self.px_takt = QTimer(self)                 # Anrufe, die nicht durchgingen (kein Netz), später nachsenden
+        self.px_takt.setInterval(5 * 60 * 1000)
+        self.px_takt.timeout.connect(self._px_melden)
+        if self.plexora:
+            self.px_takt.start()
         self.einst.leitungen_setzen(self.leitungsliste)
         self.seiten.addWidget(self.einst)
         aussen.addWidget(self.seiten, 1)
@@ -547,6 +567,9 @@ class Fenster(QWidget):
         k = self.kontakte.get(engine._bereinigen(nr))
         if k:
             return {"name": k.get("name", nr), "firma": k.get("firma", ""), "nummer": nr, "kundennr": k.get("kundennr", ""), "bekannt": True}
+        t = self.px_treffer.get(engine._bereinigen(nr))
+        if t:
+            return {"name": t.get("name") or nr, "firma": t.get("firma", ""), "nummer": nr, "kundennr": "", "bekannt": True}
         return {"name": nr or "Unbekannt", "firma": "", "nummer": nr, "kundennr": "", "bekannt": False}
 
     def _zustand_setzen(self, z: str):
@@ -570,13 +593,7 @@ class Fenster(QWidget):
         self.einst.gespraech_laeuft(z in ("klingelt", "ruft", "gespraech"))
         aktiv = klingelt or ruft or im or z == "nachbearbeitung"
         if aktiv:
-            p = self._partner()
-            self.a_name.setText(p["name"])
-            self.a_firma.setText(p["firma"] or ("Nicht in den Kontakten" if self.live and not p["bekannt"] else ""))
-            self.a_nummer.setText(f"{p['nummer']}" + ("" if self.live else " · Warteschlange support"))
-            self.k_firma.setText(p["firma"] or ("Unbekannter Anrufer" if not p["bekannt"] else p["name"]))
-            self.k_name.setText(f"{p['name']} · {p['kundennr']}" if p["kundennr"] else p["nummer"])
-            self.k_vorgaenge.setVisible(p["bekannt"] and not self.live or bool(p["kundennr"]))
+            self._partner_anzeigen()
         else:
             self.a_name.setText("Kein Gespräch")
             self.a_firma.setText({"bereit": "Du bist bereit – der nächste Anruf kommt automatisch.",
@@ -586,6 +603,119 @@ class Fenster(QWidget):
         self.a_info.setText("Nach dem Auflegen: Notiz schreiben, dann „Bereit“." if z == "nachbearbeitung" else "")
         self._marke()
         self._tick()
+
+    def _partner_anzeigen(self):
+        p = self._partner()
+        self.a_name.setText(p["name"])
+        self.a_firma.setText(p["firma"] or ("Nicht in den Kontakten" if self.live and not p["bekannt"] else ""))
+        self.a_nummer.setText(f"{p['nummer']}" + ("" if self.live else " · Warteschlange support"))
+        self.k_firma.setText(p["firma"] or ("Unbekannter Anrufer" if not p["bekannt"] else p["name"]))
+        self.k_name.setText(f"{p['name']} · {p['kundennr']}" if p["kundennr"] else p["nummer"])
+        self.k_vorgaenge.setVisible(p["bekannt"] and not self.live or bool(p["kundennr"]))
+
+    # ---------- Plexora ----------
+    def _px_suchen(self, nummer: str):
+        """Beim Klingeln im Hintergrund fragen, wer anruft; die Karte füllt sich, sobald die Antwort da ist."""
+        c, key = self.plexora, engine._bereinigen(nummer or "")
+        if not c or not key or key in self.px_treffer or key in self.kontakte:
+            return
+
+        def los():
+            try:
+                self._treffer.emit(nummer, c.kontakt(nummer))
+            except px.PlexoraFehler:
+                self._treffer.emit(nummer, None)
+        threading.Thread(target=los, daemon=True).start()
+
+    def _treffer_da(self, nummer: str, treffer):
+        if not treffer:
+            return
+        self.px_treffer[engine._bereinigen(nummer)] = treffer
+        gegen = (self.gegen or {}).get("nummer", "")
+        if engine._bereinigen(gegen) == engine._bereinigen(nummer) and self.zustand in ("klingelt", "ruft", "gespraech", "nachbearbeitung"):
+            self._partner_anzeigen()
+
+    def _px_melden(self):
+        """Noch nicht übermittelte Gespräche der Reihe nach an Plexora senden; bei Netzfehler später wieder (Takt)."""
+        c = self.plexora
+        if not c or not self.verlauf or self.px_laeuft:
+            return
+        zeilen = self.verlauf.ungemeldet()
+        if not zeilen:
+            return
+        self.px_laeuft = True
+
+        def los():
+            ok = []
+            for z in zeilen:
+                try:
+                    c.melden(px.anruf_nach_plexora(z))
+                    ok.append(z["id"])
+                except px.PlexoraFehler as e:
+                    if e.code == 400:
+                        ok.append(z["id"])          # Plexora lehnt diesen Eintrag endgültig ab (zu alt o. Ä.): nicht ewig wiederholen
+                        continue
+                    self._px_ergebnis.emit(str(e))
+                    break
+            self._gemeldet.emit(ok)
+        threading.Thread(target=los, daemon=True).start()
+
+    def _px_fertig(self, ids: list):
+        self.px_laeuft = False
+        if ids and self.verlauf:
+            self.verlauf.als_gemeldet(ids)
+
+    def plexora_zeigen(self, url: str, token_da: bool):
+        self.einst.plexora_setzen(url, token_da)
+
+    def _px_speichern(self, url: str, token: str):
+        try:
+            url = px.adresse_pruefen(url)
+            if not url:
+                raise px.PlexoraFehler("Bitte die Adresse von Plexora eintragen.")
+            if token.strip():
+                px.token_speichern(token)
+            px.adresse_speichern(url)
+            gespeichert = px.token_lesen()
+        except px.PlexoraFehler as e:
+            self.einst.plexora_meldung(str(e))
+            return
+        if not gespeichert:
+            self.einst.plexora_meldung("Noch kein Token gespeichert.")
+            return
+        self.plexora = px.Plexora(url, gespeichert)
+        self.px_takt.start()
+        self.einst.plexora_setzen(url, True)
+        self.einst.plexora_meldung("Gespeichert.")
+        self._px_melden()
+
+    def _px_testen(self, url: str, token: str):
+        try:
+            c = px.Plexora(url, token.strip() or px.token_lesen())
+            if not c.bereit:
+                raise px.PlexoraFehler("Adresse und Token werden gebraucht.")
+        except px.PlexoraFehler as e:
+            self.einst.plexora_meldung(str(e))
+            return
+        self.einst.plexora_meldung("Prüfe …")
+
+        def los():
+            try:
+                self._px_ergebnis.emit(c.pruefen())
+            except px.PlexoraFehler as e:
+                self._px_ergebnis.emit(str(e))
+        threading.Thread(target=los, daemon=True).start()
+
+    def _px_entfernen(self):
+        px.token_loeschen()
+        try:
+            px.adresse_speichern("")
+        except px.PlexoraFehler:
+            pass
+        self.plexora = None
+        self.px_takt.stop()
+        self.einst.plexora_setzen("", False)
+        self.einst.plexora_meldung("Getrennt. Anrufe bleiben nur auf diesem Rechner.")
 
     def _marke(self):
         p = self.farben
@@ -705,11 +835,13 @@ class Fenster(QWidget):
             self.hat_gespraech = False
             self.akt = {"beginn": time.time(), "art": "eingehend", "nummer": e.get("nummer", ""), "verbunden": 0.0, "leitung": self._leitungsname(e)}
             self._zustand_setzen("klingelt")
+            self._px_suchen(e.get("nummer", ""))
             self.activateWindow()
             QApplication.alert(self)
         elif art == "ruft":
             self.gegen = {"nummer": e.get("nummer") or (self.gegen or {}).get("nummer", "")}
             self._zustand_setzen("ruft")
+            self._px_suchen(self.gegen["nummer"])
         elif art == "verbunden":
             self.gegen = {"nummer": e.get("nummer") or (self.gegen or {}).get("nummer", "")}
             self.hat_gespraech = True
@@ -742,6 +874,7 @@ class Fenster(QWidget):
         k = self.kontakte.get(engine._bereinigen(a["nummer"]))
         self.verlauf.eintragen(a["beginn"], art, a["nummer"], (k or {}).get("name", ""), a["leitung"], dauer, "Peter", grund)
         self._liste_fuellen()
+        self._px_melden()
 
     def _leitung_status(self, konto: str, ok: bool):
         """Anmeldestand einer Leitung (Konto = SIP-Adresse) merken und anzeigen; ohne Konto-Angabe gilt er für alle."""
@@ -795,12 +928,17 @@ def starten() -> int:
     konten = konten_laden()
     telefon = None
     verlauf = None
+    url, token = px.adresse_laden(), px.token_lesen()
+    client = px.Plexora(url, token) if url and token else None
     if konten and shutil.which("baresip"):
         from .telefon import Telefon
         telefon = Telefon(konten, audio=einstellungen.laden())
         verlauf = Verlauf()
-    f = Fenster(telefon, leitungen_laden(nur_konten=bool(telefon)), kontakte_laden(), verlauf)
+    f = Fenster(telefon, leitungen_laden(nur_konten=bool(telefon)), kontakte_laden(), verlauf, client)
+    f.plexora_zeigen(url, bool(token))
     f.show()
+    if client:
+        QTimer.singleShot(3000, f._px_melden)
     if telefon:
         telefon.start()
     elif konten:

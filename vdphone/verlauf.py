@@ -22,12 +22,26 @@ class Verlauf:
             id INTEGER PRIMARY KEY AUTOINCREMENT, beginn REAL NOT NULL, art TEXT NOT NULL, nummer TEXT NOT NULL,
             name TEXT NOT NULL DEFAULT '', leitung TEXT NOT NULL DEFAULT '', dauer INTEGER NOT NULL DEFAULT 0,
             agent TEXT NOT NULL DEFAULT '', grund TEXT NOT NULL DEFAULT '')""")
+        if "gemeldet" not in [r[1] for r in self.db.execute("PRAGMA table_info(anrufe)")]:
+            self.db.execute("ALTER TABLE anrufe ADD COLUMN gemeldet INTEGER NOT NULL DEFAULT 0")   # an Plexora übermittelt?
+            self.db.execute("UPDATE anrufe SET gemeldet = 1")                                       # Altbestand nicht nachträglich melden
         self.db.commit()
 
     def eintragen(self, beginn: float, art: str, nummer: str, name: str = "", leitung: str = "", dauer: int = 0,
-                  agent: str = "", grund: str = "") -> None:
-        self.db.execute("INSERT INTO anrufe (beginn, art, nummer, name, leitung, dauer, agent, grund) VALUES (?,?,?,?,?,?,?,?)",
+                  agent: str = "", grund: str = "") -> int:
+        cur = self.db.execute("INSERT INTO anrufe (beginn, art, nummer, name, leitung, dauer, agent, grund) VALUES (?,?,?,?,?,?,?,?)",
                         (beginn, art, nummer, name, leitung, int(dauer), agent, grund))
+        self.db.commit()
+        return cur.lastrowid
+
+    def ungemeldet(self, anzahl: int = 50) -> list[dict]:
+        """Noch nicht an Plexora übermittelte Gespräche, älteste zuerst."""
+        spalten = ("id", "beginn", "art", "nummer", "leitung", "dauer", "agent", "grund")
+        return [dict(zip(spalten, z)) for z in self.db.execute(
+            "SELECT id, beginn, art, nummer, leitung, dauer, agent, grund FROM anrufe WHERE gemeldet = 0 ORDER BY beginn, id LIMIT ?", (anzahl,))]
+
+    def als_gemeldet(self, ids: list[int]) -> None:
+        self.db.executemany("UPDATE anrufe SET gemeldet = 1 WHERE id = ?", [(int(i),) for i in ids])
         self.db.commit()
 
     def letzte(self, anzahl: int = 300) -> list[tuple]:

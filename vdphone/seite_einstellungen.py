@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QProcess, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton,
-                               QScrollArea, QSlider, QVBoxLayout, QWidget)
+                               QLineEdit, QScrollArea, QSlider, QVBoxLayout, QWidget)
 
 from . import einstellungen as ein
 
@@ -25,6 +25,9 @@ def _label(text="", name=""):
 
 class Einstellungen(QWidget):
     uebernehmen = Signal(dict)
+    plexora_speichern = Signal(str, str)     # Adresse, Token (leer = unverändert lassen)
+    plexora_testen = Signal(str, str)
+    plexora_entfernen = Signal()
 
     def __init__(self, werte: dict | None = None, geraete=ein.geraete, standard=ein.standardgeraet,
                  lautstaerke=ein.lautstaerke_setzen):
@@ -63,7 +66,8 @@ class Einstellungen(QWidget):
         gitter.addWidget(self._klingelton(), 1, 0)
         gitter.addWidget(self._klang(), 1, 1)
         gitter.addWidget(self._leitungen(), 2, 0, 1, 2)
-        gitter.setRowStretch(3, 1)
+        gitter.addWidget(self._plexora(), 3, 0, 1, 2)
+        gitter.setRowStretch(4, 1)
         gitter.setColumnStretch(0, 1)
         gitter.setColumnStretch(1, 1)
         rolle.setWidget(inhalt)
@@ -212,6 +216,47 @@ class Einstellungen(QWidget):
             z.addWidget(_label(nummer, "dim"))
             z.addWidget(_label("angemeldet" if ok else "nicht angemeldet", "dim"))
             self.l_zeilen.addLayout(z)
+
+    # ---------- Plexora ----------
+    def _plexora(self) -> QFrame:
+        k = _karte()
+        v = QVBoxLayout(k)
+        v.setContentsMargins(18, 16, 18, 16)
+        v.setSpacing(10)
+        v.addWidget(_label("Plexora · Kundenkarte und Anrufliste", "h2"))
+        v.addWidget(_label("Beendete Anrufe gehen an Plexora, beim Klingeln kommt die Kundenkarte aus deinen Kontakten. Das Token legst du in Plexora unter "
+                           "Telefon → Arbeitsplatz hinzufügen an; hier landet es im Schlüsselbund des Systems und wird nie angezeigt.", "dim"))
+        self.e_url = QLineEdit()
+        self.e_url.setPlaceholderText("Adresse von Plexora, z. B. https://app.plexora.eu")
+        self.e_token = QLineEdit()
+        self.e_token.setEchoMode(QLineEdit.Password)
+        self.e_token.setPlaceholderText("Token einfügen (vdp_…)")
+        v.addWidget(self.e_url)
+        v.addWidget(self.e_token)
+        z = QHBoxLayout()
+        self.b_px_ok = QPushButton("Speichern")
+        self.b_px_ok.clicked.connect(lambda: self.plexora_speichern.emit(self.e_url.text(), self.e_token.text()))
+        self.b_px_test = QPushButton("Verbindung testen")
+        self.b_px_test.clicked.connect(lambda: self.plexora_testen.emit(self.e_url.text(), self.e_token.text()))
+        self.b_px_weg = QPushButton("Trennen")
+        self.b_px_weg.clicked.connect(self.plexora_entfernen.emit)
+        for b in (self.b_px_ok, self.b_px_test, self.b_px_weg):
+            z.addWidget(b)
+        z.addStretch(1)
+        v.addLayout(z)
+        self.px_meldung = _label("", "dim")
+        v.addWidget(self.px_meldung)
+        return k
+
+    def plexora_setzen(self, url: str, token_da: bool):
+        """Zeigt den gespeicherten Stand an (das Token selbst nie, nur dass eines da ist)."""
+        self.e_url.setText(url)
+        self.e_token.clear()
+        self.e_token.setPlaceholderText("Token gespeichert – zum Ändern neues einfügen" if token_da else "Token einfügen (vdp_…)")
+        self.b_px_weg.setEnabled(bool(url or token_da))
+
+    def plexora_meldung(self, text: str):
+        self.px_meldung.setText(text)
 
     # ---------- Geräte ----------
     def geraete_laden(self):
