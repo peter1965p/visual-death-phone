@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QRegularExpression, Qt, QTimer
 from PySide6.QtGui import QPixmap, QRegularExpressionValidator
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
                                QWidget, QHeaderView, QAbstractItemView)
 
@@ -23,6 +23,9 @@ ANRUFE = [("21.12. 09:14", "eingehend", "Beispiel Haustechnik GmbH", "0421 555 0
           ("20.12. 16:30", "eingehend", "M. Muster", "0176 555 0199", "support", "07:05", "Sylvia"),
           ("20.12. 11:12", "verpasst", "unbekannt", "042094136", "support", "–", "–"),
           ("19.12. 14:41", "eingehend", "Beispiel Haustechnik GmbH", "0421 555 0123", "support", "02:30", "Peter")]
+
+# Leitungen, über die der Agent wählen kann: (Name, Nummer, angemeldet?) – Demo-Werte, später aus der Telefonanlage
+LEITUNGEN = [("Mobil · FritzBox", "0176 ••• ••61", True), ("Support · SIP-Trunk", "0421 555 0100", False)]
 
 AGENTEN = [("Peter", "Bereit", "ok"), ("Sylvia", "Im Gespräch", "blau"), ("Agent 3", "Pause", "orange"),
            ("Agent 4", "Abgemeldet", "dim"), ("Agent 5", "Bereit", "ok")]
@@ -235,13 +238,31 @@ class Fenster(QWidget):
         h = QHBoxLayout(k)
         h.setContentsMargins(16, 12, 16, 12)
         h.setSpacing(14)
-        h.addWidget(label("Wählen", "h2"), 0, Qt.AlignTop)
+        mitte = QVBoxLayout()
+        mitte.setSpacing(8)
+        kopf = QHBoxLayout()
+        kopf.addWidget(label("Wählen", "h2"))
+        kopf.addStretch(1)
+        self.l_punkt = QLabel("●")
+        self.l_punkt.setObjectName("leitung_punkt")
+        kopf.addWidget(self.l_punkt)
+        kopf.addWidget(label("Ausgehend über", "dim"))
+        self.leitung = QComboBox()
+        self.leitung.setObjectName("leitung")
+        for name, nummer, ok in LEITUNGEN:
+            self.leitung.addItem(f"{name} · {nummer}", ok)
+        self.leitung.currentIndexChanged.connect(self._leitung_punkt)
+        kopf.addWidget(self.leitung)
+        mitte.addLayout(kopf)
+        mitte.addStretch(1)
         self.nummer = QLineEdit()
         self.nummer.setObjectName("wahl")
         self.nummer.setPlaceholderText("Nummer eingeben …")
         self.nummer.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9*#+ ()/-]*")))
         self.nummer.installEventFilter(self)
-        h.addWidget(self.nummer, 1, Qt.AlignVCenter)
+        mitte.addWidget(self.nummer)
+        mitte.addStretch(1)
+        h.addLayout(mitte, 1)
         # Aufbau wie der Nummernblock einer Tastatur: 7 8 9 / 4 5 6 / 1 2 3 / 0 (doppelt breit), dazu * # ⌫ und die große Eingabetaste
         self.tasten = {}
         g = QGridLayout()
@@ -269,6 +290,12 @@ class Fenster(QWidget):
         self.b_waehlen.setMinimumWidth(56)
         h.addLayout(g)
         return k
+
+    def _leitung_punkt(self, *_):
+        """Grün = Leitung angemeldet und bereit, Orange = nicht erreichbar."""
+        ok = bool(self.leitung.currentData())
+        self.l_punkt.setStyleSheet(f"color:{self.farben['ok'] if ok else self.farben['orange']}; font-size:12px;")
+        self.l_punkt.setToolTip("Leitung angemeldet" if ok else "Leitung nicht angemeldet")
 
     # ---------- Nummernblock ----------
     NUMPAD = {Qt.Key_0: "0", Qt.Key_1: "1", Qt.Key_2: "2", Qt.Key_3: "3", Qt.Key_4: "4", Qt.Key_5: "5", Qt.Key_6: "6",
@@ -465,6 +492,8 @@ class Fenster(QWidget):
         self.hell.setText("☾ Dunkles Design" if self.modus == "hell" else "☀ Helles Design")
         pm = QPixmap(str(ASSETS / self.farben["logo"]))
         self.logo.setPixmap(pm.scaledToWidth(200, Qt.SmoothTransformation))
+        if hasattr(self, "leitung"):
+            self._leitung_punkt()
         for punkt in getattr(self, "agenten_punkte", []):
             punkt.setStyleSheet(f"color:{self.farben[punkt.property('farbe')]}; font-size:16px;")
 

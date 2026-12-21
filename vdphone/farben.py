@@ -42,6 +42,9 @@ QPushButton#taste[an="true"], QPushButton#taste:pressed {{ background: {p['ok']}
 QLineEdit#wahl {{ font-size: 15px; padding: 6px 12px; }}
 QLineEdit, QTextEdit {{ background: {p['feld']}; border: 1px solid {p['rand']}; border-radius: 8px; padding: 7px 10px; }}
 QLineEdit:focus, QTextEdit:focus {{ border-color: {p['blau']}; }}
+QComboBox#leitung {{ background: {p['feld']}; border: 1px solid {p['rand']}; border-radius: 8px; padding: 4px 10px; min-width: 230px; }}
+QComboBox#leitung::drop-down {{ border: none; width: 22px; }}
+QComboBox#leitung QAbstractItemView {{ background: {p['karte']}; border: 1px solid {p['rand']}; selection-background-color: {p['aktiv']}; selection-color: {p['orange']}; outline: none; }}
 QTableWidget {{ background: {p['karte']}; border: 1px solid {p['rand']}; border-radius: 12px; gridline-color: {p['rand']}; }}
 QHeaderView::section {{ background: {p['karte']}; color: {p['dim']}; border: none; border-bottom: 1px solid {p['rand']}; padding: 6px; }}
 QTableWidget::item {{ padding: 4px 8px; }}
