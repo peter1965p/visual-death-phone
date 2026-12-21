@@ -2,6 +2,13 @@
 
 Call-Center für Plexora: Telefonanlage (Asterisk), Arbeitsplatz-App für Agenten (Visual Death Phone Agent) und Anbindung an Plexora.
 
+## Oberfläche (Entwurf, Demo-Daten)
+![Arbeitsplatz](docs/arbeitsplatz.png)
+![Wallboard](docs/wallboard.png)
+
+Start: `python3 -m vdphone` (PySide6). Bilder neu erzeugen: `python3 tools/screenshots.py`.
+Die eigenen Leitungen liest die App aus `~/.config/visual-death-phone/leitungen.json` (nie im Repo); ohne Datei zeigt sie Demo-Werte.
+
 ## Stand
 - `pbx/` – Testlabor-Telefonanlage (Asterisk 20 im Proxmox-Container 109 „pbx“, 192.168.178.220):
   Warteschlange `support` (Nebenstelle 100), Agenten 101–103, An-/Abmelden `*45`/`*46`, Pause `*47`/`*48`.

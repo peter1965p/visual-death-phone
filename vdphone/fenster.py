@@ -19,10 +19,10 @@ KUNDE = {"name": "Anna Beispiel", "firma": "Beispiel Haustechnik GmbH", "nummer"
                        ("Angebot Plexora Pro", "versendet", "03.12.")]}
 
 ANRUFE = [("21.12. 09:14", "eingehend", "Beispiel Haustechnik GmbH", "0421 555 0123", "support", "03:12", "Peter"),
-          ("21.12. 09:02", "verpasst", "unbekannt", "042094136", "support", "–", "–"),
+          ("21.12. 09:02", "verpasst", "unbekannt", "0511 555 0177", "support", "–", "–"),
           ("21.12. 08:47", "ausgehend", "Nordsee Elektro", "04721 889 14", "–", "01:48", "Peter"),
           ("20.12. 16:30", "eingehend", "M. Muster", "0176 555 0199", "support", "07:05", "Sylvia"),
-          ("20.12. 11:12", "verpasst", "unbekannt", "042094136", "support", "–", "–"),
+          ("20.12. 11:12", "verpasst", "unbekannt", "0511 555 0177", "support", "–", "–"),
           ("19.12. 14:41", "eingehend", "Beispiel Haustechnik GmbH", "0421 555 0123", "support", "02:30", "Peter")]
 
 def leitungen_laden(pfad=Path.home() / ".config" / "visual-death-phone" / "leitungen.json"):
