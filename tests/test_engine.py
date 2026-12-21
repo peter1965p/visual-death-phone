@@ -75,3 +75,15 @@ class Konfiguration(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Nummern(unittest.TestCase):
+    def test_null_in_klammern_hinter_der_landesvorwahl_faellt_weg(self):
+        self.assertEqual(engine._bereinigen("+49 (0) 651 99469050"), "+4965199469050")
+        self.assertEqual(engine._bereinigen("+49(0)651-99469050"), "+4965199469050")
+        self.assertEqual(engine._bereinigen("0049 (0)651 99469050"), "004965199469050")
+
+    def test_normale_nummern_bleiben_unveraendert(self):
+        self.assertEqual(engine._bereinigen("0651 99469050"), "065199469050")
+        self.assertEqual(engine._bereinigen("(0421) 555-0123"), "04215550123")   # Ortsvorwahl in Klammern ohne „(0)“
+        self.assertEqual(engine._bereinigen("*45"), "*45")

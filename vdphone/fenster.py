@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QInputDial
 
 from . import einstellungen, engine
 from .seite_einstellungen import Einstellungen
+from .verlauf import Verlauf
 from .farben import PALETTEN, stil
 
 ASSETS = Path(__file__).parent / "assets"
@@ -98,12 +99,14 @@ def zeit(s: int) -> str:
 
 
 class Fenster(QWidget):
-    def __init__(self, telefon=None, leitungsliste=None, kontakte=None):
+    def __init__(self, telefon=None, leitungsliste=None, kontakte=None, verlauf=None):
         super().__init__()
         self.telefon = telefon                      # None = Demo ohne Telefon
         self.live = telefon is not None
         self.leitungsliste = leitungsliste or DEMO_LEITUNGEN
         self.kontakte = {engine._bereinigen(str(k)): v for k, v in (kontakte or {}).items()}
+        self.verlauf = verlauf                      # lokale Anrufliste (nur im Live-Betrieb)
+        self.akt = None                             # laufendes Gespräch für die Anrufliste
         self.gegen = None                           # aktueller Gesprächspartner {nummer, name, firma}
         self.dienst_bis = 0.0                       # bis wann Kurzanrufe an die Anlage (*45 …) nicht als Gespräch zählen
         self.hat_gespraech = False
@@ -447,23 +450,45 @@ class Fenster(QWidget):
         v = QVBoxLayout(w)
         v.setContentsMargins(22, 18, 22, 18)
         v.addWidget(label("Anrufliste", "h1"))
-        v.addWidget(label("Aus der Telefonanlage und der FritzBox · Klick auf eine Zeile wählt zurück", "dim"))
-        t = QTableWidget(len(ANRUFE), 7)
-        t.setHorizontalHeaderLabels(["Zeit", "Art", "Name", "Nummer", "Warteschlange", "Dauer", "Agent"])
+        v.addWidget(label("Deine Gespräche mit diesem Programm · Klick auf eine Zeile trägt die Nummer zum Wählen ein" if self.live
+                          else "Demo-Daten · Klick auf eine Zeile trägt die Nummer zum Wählen ein", "dim"))
+        self.liste = QTableWidget(0, 7)
+        t = self.liste
+        t.setHorizontalHeaderLabels(["Zeit", "Art", "Name", "Nummer", "Leitung" if self.live else "Warteschlange", "Dauer", "Agent"])
         t.verticalHeader().setVisible(False)
         t.setEditTriggers(QAbstractItemView.NoEditTriggers)
         t.setSelectionBehavior(QAbstractItemView.SelectRows)
         t.setShowGrid(False)
         t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        for r, zeile in enumerate(ANRUFE):
-            for c, wert in enumerate(zeile):
+        t.cellClicked.connect(self._zeile_gewaehlt)
+        v.addSpacing(10)
+        v.addWidget(t, 1)
+        self.liste_leer = label("Noch keine Gespräche. Sobald du telefonierst, erscheinen sie hier.", "dim")
+        v.addWidget(self.liste_leer)
+        self._liste_fuellen()
+        return w
+
+    def _liste_fuellen(self):
+        zeilen = self.verlauf.letzte() if self.verlauf else (ANRUFE if not self.live else [])
+        t = self.liste
+        t.setRowCount(len(zeilen))
+        for r, zeile in enumerate(zeilen):
+            for c, wert in enumerate(zeile[:7]):
                 it = QTableWidgetItem(wert)
                 if c == 1 and wert == "verpasst":
                     it.setForeground(Qt.red)
                 t.setItem(r, c, it)
-        v.addSpacing(10)
-        v.addWidget(t, 1)
-        return w
+            if len(zeile) > 7 and zeile[7]:
+                t.item(r, 1).setToolTip(zeile[7])
+        self.liste_leer.setVisible(not zeilen)
+
+    def _zeile_gewaehlt(self, zeile: int, _spalte: int):
+        nr = self.liste.item(zeile, 3).text() if self.liste.item(zeile, 3) else ""
+        if nr:
+            self.nummer.setText(nr)
+            self.nav.button(0).setChecked(True)
+            self.seiten_wechseln(0)
+            self.nummer.setFocus()
 
     def _wallboard(self) -> QWidget:
         w = QWidget()
@@ -655,6 +680,9 @@ class Fenster(QWidget):
             self.a_info.setText("Demo – kein Telefon verbunden. Starte die App mit eingerichteter Leitung.")
             return
         self.gegen = {"nummer": nr}
+        self.akt = {"beginn": time.time(), "art": "ausgehend", "nummer": nr, "verbunden": 0.0, "leitung": self.leitung.currentText()}
+        self.hat_gespraech = False
+        self._zustand_setzen("ruft")
         self.telefon.waehlen(nr, self.leitung.currentIndex())
 
     # ---------- Ereignisse vom Telefonmotor ----------
@@ -675,6 +703,7 @@ class Fenster(QWidget):
         if art == "klingelt":
             self.gegen = {"nummer": e.get("nummer", "")}
             self.hat_gespraech = False
+            self.akt = {"beginn": time.time(), "art": "eingehend", "nummer": e.get("nummer", ""), "verbunden": 0.0, "leitung": self._leitungsname(e)}
             self._zustand_setzen("klingelt")
             self.activateWindow()
             QApplication.alert(self)
@@ -684,11 +713,35 @@ class Fenster(QWidget):
         elif art == "verbunden":
             self.gegen = {"nummer": e.get("nummer") or (self.gegen or {}).get("nummer", "")}
             self.hat_gespraech = True
+            if self.akt and not self.akt["verbunden"]:
+                self.akt["verbunden"] = time.time()
             self._zustand_setzen("gespraech")
         elif art == "beendet":
             if self.zustand in ("klingelt", "ruft", "gespraech"):
+                nicht_verbunden = not self.hat_gespraech
+                self._anruf_festhalten(e.get("grund", ""))
                 self._zustand_setzen("nachbearbeitung" if self.hat_gespraech else "bereit")
+                if nicht_verbunden and self.zustand == "bereit" and e.get("grund"):
+                    self.a_info.setText(f"Nicht verbunden: {e['grund']}")
             self.hat_gespraech = False
+
+    def _leitungsname(self, e: dict) -> str:
+        konten = getattr(self.telefon, "konten", []) if self.live else []
+        for i, k in enumerate(konten):
+            if e.get("konto") and k.aor == e["konto"] and i < len(self.leitungsliste):
+                return self.leitungsliste[i][0]
+        return self.leitungsliste[0][0] if len(self.leitungsliste) == 1 else ""
+
+    def _anruf_festhalten(self, grund: str = ""):
+        """Das beendete Gespräch in die Anrufliste schreiben (eingehend, verpasst oder ausgehend)."""
+        a, self.akt = self.akt, None
+        if not a or not self.verlauf:
+            return
+        dauer = int(time.time() - a["verbunden"]) if a["verbunden"] else 0
+        art = a["art"] if a["art"] == "ausgehend" or a["verbunden"] else "verpasst"
+        k = self.kontakte.get(engine._bereinigen(a["nummer"]))
+        self.verlauf.eintragen(a["beginn"], art, a["nummer"], (k or {}).get("name", ""), a["leitung"], dauer, "Peter", grund)
+        self._liste_fuellen()
 
     def _leitung_status(self, konto: str, ok: bool):
         """Anmeldestand einer Leitung (Konto = SIP-Adresse) merken und anzeigen; ohne Konto-Angabe gilt er für alle."""
@@ -741,10 +794,12 @@ def starten() -> int:
     app.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
     konten = konten_laden()
     telefon = None
+    verlauf = None
     if konten and shutil.which("baresip"):
         from .telefon import Telefon
         telefon = Telefon(konten, audio=einstellungen.laden())
-    f = Fenster(telefon, leitungen_laden(nur_konten=bool(telefon)), kontakte_laden())
+        verlauf = Verlauf()
+    f = Fenster(telefon, leitungen_laden(nur_konten=bool(telefon)), kontakte_laden(), verlauf)
     f.show()
     if telefon:
         telefon.start()

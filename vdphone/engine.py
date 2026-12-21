@@ -283,7 +283,9 @@ class Motor:
 
 
 def _bereinigen(nummer: str) -> str:
-    """Wählbare Zeichen: Ziffern, *, #, +; Leerzeichen, Klammern und Striche fallen weg."""
+    """Wählbare Zeichen: Ziffern, *, #, +; Leerzeichen, Klammern und Striche fallen weg.
+    Die „(0)“ hinter der Landesvorwahl („+49 (0) 651 …“) ist nur Schreibweise und wird nicht mitgewählt."""
+    nummer = re.sub(r"\(\s*0\s*\)", "", nummer)
     return "".join(c for c in nummer if c.isdigit() or c in "*#+")
 
 
