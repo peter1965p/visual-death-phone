@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QRegularExpression, Qt, QTimer
-from PySide6.QtGui import QPixmap, QRegularExpressionValidator
+from PySide6.QtGui import QIcon, QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
                                QWidget, QHeaderView, QAbstractItemView)
@@ -511,6 +511,8 @@ class Fenster(QWidget):
 
 def starten() -> int:
     app = QApplication(sys.argv)
+    app.setDesktopFileName("visual-death-phone")  # unter Wayland: Fensterkennung = Name der .desktop-Datei
+    app.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
     f = Fenster()
     f.show()
     return app.exec()
