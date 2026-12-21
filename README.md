@@ -17,6 +17,11 @@ Die eigenen Leitungen liest die App aus `~/.config/visual-death-phone/leitungen.
 - `pbx/tests/queue-test.sh` – spielt einen Anruf durch (Agent meldet sich an, Anrufer wählt 100, Agent nimmt an). Läuft im Container mit baresip ohne Tonkarte; bestanden am 21.12.2026.
 - FritzBox: Die Mobilrufnummer ist in der Box aktiv (FRITZ!OS 8.25), die Anrufliste ist per TR-064 lesbar.
 
+- `vdphone/engine.py` – Telefonmotor (baresip über ctrl_tcp), Kennwörter aus dem Schlüsselbund (`secret-tool`), nur Standardbibliothek. Echter Test gegen die Testanlage: `pbx/tests/motor-test.py` (bestanden).
+- Oberfläche verdrahtet: Bereit/Pause/Abmelden (Warteschlange über *45/*46/*47/*48), Wählen (Nummernblock, Enter), Annehmen, Auflegen, Halten, Stumm, Weiterleiten, eingehende Anrufe mit Kontaktsuche.
+- Einrichten: Leitungen in `~/.config/visual-death-phone/leitungen.json` (`{"name","nummer","benutzer","server"}`), Kennwort im Schlüsselbund, Kontakte optional in `kontakte.json`. Voraussetzung: `baresip` installiert; ohne läuft die App als Demo.
+- Noch offen: Tonwahl (DTMF) im Gespräch, Plexora-Anbindung, Wallboard live, Autoupdate.
+
 ## Geplant
 1. Agenten-App (Qt/PySide6, Motor baresip)
 2. Anbindung an Plexora (Ereignisse, Kundenkarte per Rufnummer, Anrufliste)

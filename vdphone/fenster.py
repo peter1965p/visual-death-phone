@@ -1,15 +1,17 @@
 """Visual Death Phone Agent – Arbeitsplatz des Call-Center-Agenten (Oberflächen-Entwurf mit Demo-Daten)."""
 import json
+import shutil
 import sys
 import time
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QRegularExpression, Qt, QTimer
 from PySide6.QtGui import QIcon, QPixmap, QRegularExpressionValidator
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QInputDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
                                QWidget, QHeaderView, QAbstractItemView)
 
+from . import engine
 from .farben import PALETTEN, stil
 
 ASSETS = Path(__file__).parent / "assets"
@@ -25,18 +27,53 @@ ANRUFE = [("21.12. 09:14", "eingehend", "Beispiel Haustechnik GmbH", "0421 555 0
           ("20.12. 11:12", "verpasst", "unbekannt", "0511 555 0177", "support", "–", "–"),
           ("19.12. 14:41", "eingehend", "Beispiel Haustechnik GmbH", "0421 555 0123", "support", "02:30", "Peter")]
 
-def leitungen_laden(pfad=Path.home() / ".config" / "visual-death-phone" / "leitungen.json"):
-    """Die Leitungen des Agenten: (Name, Nummer, angemeldet?). Die echten Nummern stehen nur in dieser lokalen Datei, nie im Repo;
-    ohne Datei gibt es Demo-Werte. Später kommt die Liste live aus der Telefonanlage."""
+CONFIG = Path.home() / ".config" / "visual-death-phone"
+
+
+def _leitungsdaten(pfad):
     try:
         daten = json.loads(Path(pfad).read_text(encoding="utf-8"))
-        return [(str(n), str(z), bool(ok)) for n, z, ok in daten] or DEMO_LEITUNGEN
-    except (OSError, ValueError, TypeError):
-        return DEMO_LEITUNGEN
+        return daten if isinstance(daten, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def leitungen_laden(pfad=CONFIG / "leitungen.json", nur_konten=False):
+    """Die Leitungen des Agenten für die Anzeige: (Name, Nummer, angemeldet?). Die echten Nummern und Zugänge stehen nur in dieser
+    lokalen Datei, nie im Repo; ohne Datei gibt es Demo-Werte. Eintrag entweder [Name, Nummer, ok] (nur Anzeige) oder
+    {"name", "nummer", "benutzer", "server", "port"} (echter Anschluss, das Kennwort liegt im Schlüsselbund)."""
+    erg = []
+    for e in _leitungsdaten(pfad):
+        try:
+            if isinstance(e, dict):
+                erg.append((str(e["name"]), str(e.get("nummer") or e["benutzer"]), False))
+            elif not nur_konten:
+                n, z, ok = e
+                erg.append((str(n), str(z), bool(ok)))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return erg or ([] if nur_konten else DEMO_LEITUNGEN)
+
+
+def konten_laden(pfad=CONFIG / "leitungen.json") -> list[engine.Leitung]:
+    """Die echten Anschlüsse aus derselben Datei (nur Einträge mit Benutzer und Server)."""
+    erg = []
+    for e in _leitungsdaten(pfad):
+        if isinstance(e, dict) and e.get("benutzer") and e.get("server"):
+            erg.append(engine.Leitung(str(e.get("name", "Leitung")), str(e["benutzer"]), str(e["server"]), int(e.get("port", 5060))))
+    return erg
+
+
+def kontakte_laden(pfad=CONFIG / "kontakte.json") -> dict:
+    """Nummer → {name, firma, kundennr}; später aus Plexora. Nummern ohne Leerzeichen und Striche als Schlüssel."""
+    try:
+        d = json.loads(Path(pfad).read_text(encoding="utf-8"))
+        return {engine._bereinigen(str(k)): v for k, v in d.items() if isinstance(v, dict)}
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 DEMO_LEITUNGEN = [("Mobil · Demo", "0176 000 0000", True), ("Support · SIP-Trunk", "0421 555 0100", False)]
-LEITUNGEN = leitungen_laden()
 
 AGENTEN = [("Peter", "Bereit", "ok"), ("Sylvia", "Im Gespräch", "blau"), ("Agent 3", "Pause", "orange"),
            ("Agent 4", "Abgemeldet", "dim"), ("Agent 5", "Bereit", "ok")]
@@ -60,8 +97,16 @@ def zeit(s: int) -> str:
 
 
 class Fenster(QWidget):
-    def __init__(self):
+    def __init__(self, telefon=None, leitungsliste=None, kontakte=None):
         super().__init__()
+        self.telefon = telefon                      # None = Demo ohne Telefon
+        self.live = telefon is not None
+        self.leitungsliste = leitungsliste or DEMO_LEITUNGEN
+        self.kontakte = {engine._bereinigen(str(k)): v for k, v in (kontakte or {}).items()}
+        self.gegen = None                           # aktueller Gesprächspartner {nummer, name, firma}
+        self.dienst_bis = 0.0                       # bis wann Kurzanrufe an die Anlage (*45 …) nicht als Gespräch zählen
+        self.hat_gespraech = False
+        self.gehalten = False
         self.setObjectName("wurzel")
         self.setWindowTitle("Visual Death Phone Agent")
         self.resize(1320, 820)
@@ -89,7 +134,10 @@ class Fenster(QWidget):
         self.takt.timeout.connect(self._tick)
         self.takt.start(500)
         self._farben_anwenden()
-        self._zustand_setzen("bereit")
+        self._zustand_setzen("abgemeldet" if self.live else "bereit")
+        if self.live:
+            self.telefon.ereignis.connect(self._ereignis)
+            self.s_telefon.setText("Telefon: verbindet …")
 
     # ---------- Seitenleiste ----------
     def _seitenleiste(self) -> QFrame:
@@ -131,6 +179,8 @@ class Fenster(QWidget):
         sv.addWidget(self.s_name)
         sv.addWidget(self.s_zustand)
         sv.addWidget(self.s_zeit)
+        self.s_telefon = label("Telefon: Demo", "dim")
+        sv.addWidget(self.s_telefon)
         v.addWidget(st)
         v.addWidget(label("Version 0.0.1 · Entwurf", "dim"))
         return s
@@ -158,8 +208,9 @@ class Fenster(QWidget):
         self.b_pause.setObjectName("pause")
         self.b_pause.setCheckable(True)
         self.b_abmelden = QPushButton("Abmelden")
-        self.b_bereit.clicked.connect(lambda: self._zustand_setzen("bereit"))
-        self.b_pause.clicked.connect(lambda: self._zustand_setzen("pause"))
+        self.b_bereit.clicked.connect(self._bereit)
+        self.b_pause.clicked.connect(self._pause)
+        self.b_abmelden.clicked.connect(self._abmelden)
         for b in (self.b_bereit, self.b_pause, self.b_abmelden):
             kopf.addWidget(b)
         v.addLayout(kopf)
@@ -204,8 +255,12 @@ class Fenster(QWidget):
         self.b_halten = QPushButton("Halten")
         self.b_stumm = QPushButton("Stumm")
         self.b_weiter = QPushButton("Weiterleiten …")
-        self.b_annehmen.clicked.connect(lambda: self._zustand_setzen("gespraech"))
-        self.b_auflegen.clicked.connect(lambda: self._zustand_setzen("nachbearbeitung"))
+        self.b_annehmen.clicked.connect(self._annehmen)
+        self.b_auflegen.clicked.connect(self._auflegen)
+        self.b_halten.clicked.connect(self._halten)
+        self.b_stumm.setCheckable(True)
+        self.b_stumm.clicked.connect(self._stumm)
+        self.b_weiter.clicked.connect(self._weiterleiten)
         for b in (self.b_annehmen, self.b_auflegen, self.b_halten, self.b_stumm, self.b_weiter):
             tasten.addWidget(b)
         v.addLayout(tasten)
@@ -224,16 +279,22 @@ class Fenster(QWidget):
         self.k_firma = label(KUNDE["firma"], "gross")
         self.k_firma.setStyleSheet("font-size:17px")
         v.addWidget(self.k_firma)
-        v.addWidget(label(f"{KUNDE['name']} · {KUNDE['kundennr']}", "dim"))
+        self.k_name = label(f"{KUNDE['name']} · {KUNDE['kundennr']}", "dim")
+        v.addWidget(self.k_name)
         v.addSpacing(8)
-        v.addWidget(label("Letzte Vorgänge", "h2"))
+        self.k_vorgaenge = QWidget()
+        vv = QVBoxLayout(self.k_vorgaenge)
+        vv.setContentsMargins(0, 0, 0, 0)
+        vv.setSpacing(5)
+        vv.addWidget(label("Letzte Vorgänge", "h2"))
         for titel, status, datum in KUNDE["vorgaenge"]:
             z = QHBoxLayout()
             z.addWidget(QLabel(titel), 1)
             m = label(status, "marke")
             z.addWidget(m)
             z.addWidget(label(datum, "dim"))
-            v.addLayout(z)
+            vv.addLayout(z)
+        v.addWidget(self.k_vorgaenge)
         v.addSpacing(8)
         v.addWidget(label("Notiz zum Gespräch", "h2"))
         self.notiz = QTextEdit()
@@ -260,7 +321,7 @@ class Fenster(QWidget):
         kopf.addWidget(label("Ausgehend über", "dim"))
         self.leitung = QComboBox()
         self.leitung.setObjectName("leitung")
-        for name, nummer, ok in LEITUNGEN:
+        for name, nummer, ok in self.leitungsliste:
             self.leitung.addItem(f"{name} · {nummer}", ok)
         self.leitung.currentIndexChanged.connect(self._leitung_punkt)
         kopf.addWidget(self.leitung)
@@ -271,6 +332,7 @@ class Fenster(QWidget):
         self.nummer.setPlaceholderText("Nummer eingeben …")
         self.nummer.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9*#+ ()/-]*")))
         self.nummer.installEventFilter(self)
+        self.nummer.returnPressed.connect(self._wahl)
         mitte.addWidget(self.nummer)
         mitte.addStretch(1)
         h.addLayout(mitte, 1)
@@ -341,7 +403,9 @@ class Fenster(QWidget):
         self._taste_aus(s)
         if s == "weg":
             self.nummer.setText(self.nummer.text()[:-1])
-        elif s != "wahl":
+        elif s == "wahl":
+            self._wahl()
+        else:
             self.nummer.setText(self.nummer.text() + s)
 
     def eventFilter(self, quelle, ev):
@@ -359,7 +423,9 @@ class Fenster(QWidget):
             self._taste_an(s)
             if s == "weg":
                 self.nummer.setText(self.nummer.text()[:-1])
-            elif s != "wahl":
+            elif s == "wahl":
+                self._wahl()
+            else:
                 self.nummer.setText(self.nummer.text() + s)
             return
         super().keyPressEvent(ev)
@@ -443,26 +509,49 @@ class Fenster(QWidget):
         return w
 
     # ---------- Zustand ----------
+    def _partner(self) -> dict:
+        """Wer ist am anderen Ende? Demo: die Beispielkundin; live: Treffer aus den Kontakten oder nur die Nummer."""
+        if not self.live:
+            return {"name": KUNDE["name"], "firma": KUNDE["firma"], "nummer": KUNDE["nummer"], "kundennr": KUNDE["kundennr"], "bekannt": True}
+        g = self.gegen or {}
+        nr = g.get("nummer", "")
+        k = self.kontakte.get(engine._bereinigen(nr))
+        if k:
+            return {"name": k.get("name", nr), "firma": k.get("firma", ""), "nummer": nr, "kundennr": k.get("kundennr", ""), "bekannt": True}
+        return {"name": nr or "Unbekannt", "firma": "", "nummer": nr, "kundennr": "", "bekannt": False}
+
     def _zustand_setzen(self, z: str):
         self.zustand = z
         self.start = time.time()
         if z == "gespraech":
             self.gespraech_start = time.time()
+        if z in ("bereit", "pause", "abmelden", "abgemeldet"):
+            self.gehalten = False
+            self.b_halten.setText("Halten")
+            self.b_stumm.setChecked(False)
         self.b_bereit.setChecked(z == "bereit")
         self.b_pause.setChecked(z == "pause")
-        klingelt, im = z == "klingelt", z == "gespraech"
+        im = z == "gespraech"
+        klingelt, ruft = z == "klingelt", z == "ruft"
         self.b_annehmen.setEnabled(klingelt)
-        self.b_auflegen.setEnabled(klingelt or im)
+        self.b_auflegen.setEnabled(klingelt or ruft or im)
         for b in (self.b_halten, self.b_stumm, self.b_weiter):
             b.setEnabled(im)
-        self.b_demo.setVisible(z in ("bereit", "pause"))
-        if klingelt or im or z == "nachbearbeitung":
-            self.a_name.setText(KUNDE["name"])
-            self.a_firma.setText(KUNDE["firma"])
-            self.a_nummer.setText(f"{KUNDE['nummer']} · Warteschlange support")
+        self.b_demo.setVisible(not self.live and z in ("bereit", "pause"))
+        aktiv = klingelt or ruft or im or z == "nachbearbeitung"
+        if aktiv:
+            p = self._partner()
+            self.a_name.setText(p["name"])
+            self.a_firma.setText(p["firma"] or ("Nicht in den Kontakten" if self.live and not p["bekannt"] else ""))
+            self.a_nummer.setText(f"{p['nummer']}" + ("" if self.live else " · Warteschlange support"))
+            self.k_firma.setText(p["firma"] or ("Unbekannter Anrufer" if not p["bekannt"] else p["name"]))
+            self.k_name.setText(f"{p['name']} · {p['kundennr']}" if p["kundennr"] else p["nummer"])
+            self.k_vorgaenge.setVisible(p["bekannt"] and not self.live or bool(p["kundennr"]))
         else:
             self.a_name.setText("Kein Gespräch")
-            self.a_firma.setText("Du bist bereit – der nächste Anruf kommt automatisch." if z == "bereit" else "Du bist in der Pause – es kommen keine Anrufe.")
+            self.a_firma.setText({"bereit": "Du bist bereit – der nächste Anruf kommt automatisch.",
+                                  "pause": "Du bist in der Pause – es kommen keine Anrufe.",
+                                  "abgemeldet": "Du bist abgemeldet – ,Bereit' drücken, um Anrufe zu bekommen."}.get(z, ""))
             self.a_nummer.setText("")
         self.a_info.setText("Nach dem Auflegen: Notiz schreiben, dann „Bereit“." if z == "nachbearbeitung" else "")
         self._marke()
@@ -471,7 +560,8 @@ class Fenster(QWidget):
     def _marke(self):
         p = self.farben
         text, farbe = {"bereit": ("Bereit", p["ok"]), "pause": ("Pause", p["orange"]), "klingelt": ("Eingehender Anruf", p["blau"]),
-                       "gespraech": ("Im Gespräch", p["neon"]), "nachbearbeitung": ("Nachbearbeitung", p["orange"])}[self.zustand]
+                       "ruft": ("Ausgehender Anruf", p["blau"]), "gespraech": ("Im Gespräch", p["neon"]),
+                       "nachbearbeitung": ("Nachbearbeitung", p["orange"]), "abgemeldet": ("Abgemeldet", p["dim"])}[self.zustand]
         self.a_marke.setText(text)
         self.a_marke.setStyleSheet(f"background:{p['aktiv']}; color:{farbe}; border:1px solid {farbe};")
         self.a_zeit.setStyleSheet(f"color:{p['neon'] if self.zustand == 'gespraech' else p['text']};")
@@ -483,13 +573,122 @@ class Fenster(QWidget):
         d = int(jetzt - self.start)
         self.s_zeit.setText(f"seit {zeit(d)}")
         if self.zustand == "gespraech":
-            self.a_zeit.setText(zeit(int(jetzt - self.gespraech_start)))
+            self.a_zeit.setText(zeit(int(jetzt - self.gespraech_start)) + ("  · gehalten" if self.gehalten else ""))
         elif self.zustand == "klingelt":
             self.a_zeit.setText("klingelt …")
+        elif self.zustand == "ruft":
+            self.a_zeit.setText("ruft …")
         else:
             self.a_zeit.setText("")
-        if self.zustand == "klingelt" and d >= 12:
+        if not self.live and self.zustand == "klingelt" and d >= 12:
             self._zustand_setzen("bereit")
+
+    # ---------- Bedienung ----------
+    def _dienst(self, code: str):
+        """Kurzanruf an die Telefonanlage (*45 anmelden, *46 abmelden, *47 Pause, *48 zurück): zählt nicht als Gespräch."""
+        if self.live:
+            self.dienst_bis = time.time() + 6
+            self.telefon.waehlen(code, self.leitung.currentIndex())
+
+    def _bereit(self):
+        if self.zustand in ("klingelt", "ruft", "gespraech"):
+            self.b_bereit.setChecked(False)
+            return
+        if self.live and self.zustand == "abgemeldet":
+            self._dienst("*45")
+            QTimer.singleShot(2500, lambda: self._dienst("*48"))
+        elif self.live:
+            self._dienst("*48")
+        self._zustand_setzen("bereit")
+
+    def _pause(self):
+        if self.zustand in ("klingelt", "ruft", "gespraech"):
+            self.b_pause.setChecked(False)
+            return
+        self._dienst("*47")
+        self._zustand_setzen("pause")
+
+    def _abmelden(self):
+        if self.zustand in ("klingelt", "ruft", "gespraech"):
+            return
+        self._dienst("*46")
+        self._zustand_setzen("abgemeldet")
+
+    def _annehmen(self):
+        if self.live:
+            self.telefon.annehmen()
+        else:
+            self._zustand_setzen("gespraech")
+
+    def _auflegen(self):
+        if self.live:
+            self.telefon.auflegen()
+        else:
+            self._zustand_setzen("nachbearbeitung")
+
+    def _halten(self):
+        if not self.live:
+            return
+        (self.telefon.fortsetzen if self.gehalten else self.telefon.halten)()
+        self.gehalten = not self.gehalten
+        self.b_halten.setText("Fortsetzen" if self.gehalten else "Halten")
+
+    def _stumm(self):
+        if self.live:
+            self.telefon.stumm()
+
+    def _weiterleiten(self):
+        nr, ok = QInputDialog.getText(self, "Weiterleiten", "An welche Nummer?")
+        if ok and nr.strip() and self.live:
+            self.telefon.weiterleiten(nr.strip())
+
+    def _wahl(self):
+        nr = engine._bereinigen(self.nummer.text())
+        if not nr or self.zustand in ("klingelt", "ruft", "gespraech"):
+            return
+        if not self.live:
+            self.a_info.setText("Demo – kein Telefon verbunden. Starte die App mit eingerichteter Leitung.")
+            return
+        self.gegen = {"nummer": nr}
+        self.telefon.waehlen(nr, self.leitung.currentIndex())
+
+    # ---------- Ereignisse vom Telefonmotor ----------
+    def _ereignis(self, e: dict):
+        art = e.get("art")
+        if art == "registriert":
+            self._leitung_status(e.get("konto", ""), True)
+            self.s_telefon.setText("Telefon: angemeldet")
+            return
+        if art in ("abgemeldet", "fehler"):
+            self._leitung_status(e.get("konto", ""), False)
+            self.s_telefon.setText("Telefon: " + (e.get("text") or "nicht angemeldet"))
+            return
+        if time.time() < self.dienst_bis and art in ("ruft", "verbunden", "beendet", "klingelt") and art != "klingelt":
+            if art == "beendet":
+                self.dienst_bis = 0.0
+            return  # Kurzanruf an die Anlage
+        if art == "klingelt":
+            self.gegen = {"nummer": e.get("nummer", "")}
+            self.hat_gespraech = False
+            self._zustand_setzen("klingelt")
+            self.activateWindow()
+            QApplication.alert(self)
+        elif art == "ruft":
+            self.gegen = {"nummer": e.get("nummer") or (self.gegen or {}).get("nummer", "")}
+            self._zustand_setzen("ruft")
+        elif art == "verbunden":
+            self.gegen = {"nummer": e.get("nummer") or (self.gegen or {}).get("nummer", "")}
+            self.hat_gespraech = True
+            self._zustand_setzen("gespraech")
+        elif art == "beendet":
+            if self.zustand in ("klingelt", "ruft", "gespraech"):
+                self._zustand_setzen("nachbearbeitung" if self.hat_gespraech else "bereit")
+            self.hat_gespraech = False
+
+    def _leitung_status(self, konto: str, ok: bool):
+        for i in range(self.leitung.count()):
+            self.leitung.setItemData(i, ok)
+        self._leitung_punkt()
 
     # ---------- Darstellung ----------
     def _modus_wechseln(self):
@@ -509,10 +708,28 @@ class Fenster(QWidget):
             punkt.setStyleSheet(f"color:{self.farben[punkt.property('farbe')]}; font-size:16px;")
 
 
+def _closeevent(self, ev):
+    if self.telefon:
+        self.telefon.stop()
+    ev.accept()
+
+
+Fenster.closeEvent = _closeevent
+
+
 def starten() -> int:
     app = QApplication(sys.argv)
     app.setDesktopFileName("visual-death-phone")  # unter Wayland: Fensterkennung = Name der .desktop-Datei
     app.setWindowIcon(QIcon(str(ASSETS / "icon.png")))
-    f = Fenster()
+    konten = konten_laden()
+    telefon = None
+    if konten and shutil.which("baresip"):
+        from .telefon import Telefon
+        telefon = Telefon(konten)
+    f = Fenster(telefon, leitungen_laden(nur_konten=bool(telefon)), kontakte_laden())
     f.show()
+    if telefon:
+        telefon.start()
+    elif konten:
+        f.s_telefon.setText("Telefon: baresip fehlt")
     return app.exec()

@@ -10,9 +10,9 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from vdphone import fenster  # noqa: E402
 
-fenster.LEITUNGEN = [("Mobil · FritzBox", "0176 ••• ••••", True), ("Support · SIP-Trunk", "0421 555 0100", False)]
+LEITUNGEN = [("Mobil · FritzBox", "0176 ••• ••••", True), ("Support · SIP-Trunk", "0421 555 0100", False)]
 app = QApplication([])
-f = fenster.Fenster()
+f = fenster.Fenster(leitungsliste=LEITUNGEN)
 f.show()
 ziel = WURZEL / "docs"
 ziel.mkdir(exist_ok=True)
