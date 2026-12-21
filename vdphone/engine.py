@@ -139,7 +139,7 @@ def konfiguration(ordner: str | None, port: int, test: str | None = None) -> str
 
 def kontozeile(leitung: Leitung, kennwort: str, automatisch_annehmen: bool = False) -> str:
     teile = [f"<{leitung.aor};transport={leitung.transport}>", f"auth_pass={kennwort}", "regint=120",
-             f"answermode={'auto' if automatisch_annehmen else 'manual'}", "audio_codecs=PCMA,PCMU,G722"]
+             f"answermode={'auto' if automatisch_annehmen else 'manual'}", "audio_codecs=PCMA,PCMU,G722/16000/1"]
     return ";".join(teile)
 
 
