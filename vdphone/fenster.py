@@ -238,7 +238,7 @@ class Fenster(QWidget):
         h.addWidget(label("Wählen", "h2"), 0, Qt.AlignTop)
         self.nummer = QLineEdit()
         self.nummer.setObjectName("wahl")
-        self.nummer.setPlaceholderText("Nummer eingeben, auf dem Nummernblock tippen oder aus der Kundenkarte klicken …")
+        self.nummer.setPlaceholderText("Nummer eingeben …")
         self.nummer.setValidator(QRegularExpressionValidator(QRegularExpression(r"[0-9*#+ ()/-]*")))
         self.nummer.installEventFilter(self)
         h.addWidget(self.nummer, 1, Qt.AlignVCenter)
