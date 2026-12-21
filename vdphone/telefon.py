@@ -12,6 +12,7 @@ class Telefon(QObject):
     def __init__(self, konten: list[engine.Leitung], parent=None, **kw):
         super().__init__(parent)
         self.konten = konten
+        self._kw = kw
         self.motor = engine.Motor(konten, lambda e: self.ereignis.emit(e), **kw)
 
     def start(self) -> None:
@@ -24,6 +25,13 @@ class Telefon(QObject):
 
     def stop(self) -> None:
         self.motor.stop()
+
+    def neustart(self, audio: dict) -> None:
+        """Telefonmotor mit neuen Audio-Einstellungen starten (nur ohne laufendes Gespräch aufrufen)."""
+        self.motor.stop()
+        self._kw = dict(self._kw, audio=audio)
+        self.motor = engine.Motor(self.konten, lambda e: self.ereignis.emit(e), **self._kw)
+        self.start()
 
     def waehlen(self, nummer: str, leitung_index: int = 0) -> None:
         l = self.konten[leitung_index] if 0 <= leitung_index < len(self.konten) else None

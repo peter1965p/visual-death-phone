@@ -42,9 +42,20 @@ QPushButton#taste[an="true"], QPushButton#taste:pressed {{ background: {p['ok']}
 QLineEdit#wahl {{ font-size: 15px; padding: 6px 12px; }}
 QLineEdit, QTextEdit {{ background: {p['feld']}; border: 1px solid {p['rand']}; border-radius: 8px; padding: 7px 10px; }}
 QLineEdit:focus, QTextEdit:focus {{ border-color: {p['blau']}; }}
-QComboBox#leitung {{ background: {p['feld']}; border: 1px solid {p['rand']}; border-radius: 8px; padding: 4px 10px; min-width: 230px; }}
-QComboBox#leitung::drop-down {{ border: none; width: 22px; }}
-QComboBox#leitung QAbstractItemView {{ background: {p['karte']}; border: 1px solid {p['rand']}; selection-background-color: {p['aktiv']}; selection-color: {p['orange']}; outline: none; }}
+QComboBox#leitung, QComboBox#geraet {{ background: {p['feld']}; border: 1px solid {p['rand']}; border-radius: 8px; padding: 4px 10px; min-width: 230px; }}
+QComboBox#leitung::drop-down, QComboBox#geraet::drop-down {{ border: none; width: 22px; }}
+QComboBox#leitung QAbstractItemView, QComboBox#geraet QAbstractItemView {{ background: {p['karte']}; border: 1px solid {p['rand']}; selection-background-color: {p['aktiv']}; selection-color: {p['orange']}; outline: none; }}
+QComboBox#geraet {{ min-width: 0; }}
+QComboBox#geraet:disabled, QCheckBox:disabled {{ color: {p['dim']}; }}
+QSlider::groove:horizontal {{ height: 4px; background: {p['rand']}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {p['blau']}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {p['orange']}; width: 14px; height: 14px; margin: -6px 0; border-radius: 7px; }}
+QProgressBar {{ background: {p['feld']}; border: 1px solid {p['rand']}; border-radius: 6px; height: 10px; }}
+QProgressBar::chunk {{ background: {p['neon']}; border-radius: 5px; }}
+QCheckBox {{ spacing: 8px; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {p['rand']}; border-radius: 4px; background: {p['feld']}; }}
+QCheckBox::indicator:checked {{ background: {p['orange']}; border-color: {p['orange']}; }}
+QScrollArea {{ background: transparent; }}
 QTableWidget {{ background: {p['karte']}; border: 1px solid {p['rand']}; border-radius: 12px; gridline-color: {p['rand']}; }}
 QHeaderView::section {{ background: {p['karte']}; color: {p['dim']}; border: none; border-bottom: 1px solid {p['rand']}; padding: 6px; }}
 QTableWidget::item {{ padding: 4px 8px; }}

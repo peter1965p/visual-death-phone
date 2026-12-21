@@ -20,6 +20,7 @@ Die eigenen Leitungen liest die App aus `~/.config/visual-death-phone/leitungen.
 - `vdphone/engine.py` – Telefonmotor (baresip über ctrl_tcp), Kennwörter aus dem Schlüsselbund (`secret-tool`), nur Standardbibliothek. Echter Test gegen die Testanlage: `pbx/tests/motor-test.py` (bestanden).
 - Oberfläche verdrahtet: Bereit/Pause/Abmelden (Warteschlange über *45/*46/*47/*48), Wählen (Nummernblock, Enter), Annehmen, Auflegen, Halten, Stumm, Weiterleiten, eingehende Anrufe mit Kontaktsuche.
 - Einrichten: Leitungen in `~/.config/visual-death-phone/leitungen.json` (`{"name","nummer","benutzer","server"}`), Kennwort im Schlüsselbund, Kontakte optional in `kontakte.json`. Voraussetzung: `baresip` installiert; ohne läuft die App als Demo.
+- Einstellungen: Headset/Lautsprecher, Mikrofon (mit Pegelanzeige), Lautstärke, Klingelton auf eigenem Gerät, Echo-Unterdrückung (WebRTC); gespeichert in `~/.config/visual-death-phone/einstellungen.json`. Geprüft: baresip nutzt Wiedergabe, Mikrofon und Klingelton genau auf den gewählten PipeWire-Geräten.
 - Noch offen: Tonwahl (DTMF) im Gespräch, Plexora-Anbindung, Wallboard live, Autoupdate.
 
 ## Geplant

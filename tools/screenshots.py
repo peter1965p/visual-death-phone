@@ -34,3 +34,18 @@ bild("wallboard")
 f.nav.button(1).setChecked(True)
 f.seiten_wechseln(1)
 bild("anrufliste")
+
+# Einstellungen mit erfundenen Geräten (keine echte Hardware im Repo)
+from vdphone.seite_einstellungen import Einstellungen  # noqa: E402
+_g = {"ausgabe": [{"name": "headset", "text": "USB-Headset Stereo", "prozent": 65, "stumm": False},
+                  {"name": "lautsprecher", "text": "Interne Lautsprecher", "prozent": 40, "stumm": False}],
+      "eingabe": [{"name": "headset-mik", "text": "USB-Headset Mono", "prozent": 80, "stumm": False}]}
+e = Einstellungen({"wiedergabe": "headset", "mikrofon": "headset-mik", "klingelton": "lautsprecher", "echo": False},
+                  geraete=lambda: _g, standard=lambda art: "headset" if art == "ausgabe" else "headset-mik", lautstaerke=lambda *a: True)
+e.setStyleSheet(f.styleSheet())
+e.resize(1090, 820)
+e.leitungen_setzen(LEITUNGEN)
+e.show()
+app.processEvents()
+e.pegel.setValue(55)
+e.grab().save(str(ziel / "einstellungen.png"))

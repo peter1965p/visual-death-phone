@@ -117,23 +117,32 @@ def modulordner() -> str | None:
     return next((o for o in MODULE_ORTE if os.path.isdir(o)), None)
 
 
-def audio_zeilen(ordner: str | None, test: str | None = None) -> list[str]:
-    """Tonweg wählen: Test (Datei statt Tonkarte) oder das beste vorhandene Modul (PipeWire/PulseAudio, sonst ALSA)."""
+def audio_zeilen(ordner: str | None, test: str | None = None, audio: dict | None = None, stille: str | None = None) -> list[str]:
+    """Tonweg wählen: Test (Datei statt Tonkarte) oder das beste vorhandene Modul (PipeWire/PulseAudio, sonst ALSA).
+    `audio` sind die Einstellungen (Geräte, Klingelton, Echo-Unterdrückung); `stille` ist eine Wegwerf-Datei, in die der
+    Klingelton läuft, wenn er ausgeschaltet ist."""
     if test:
         return ["module aufile.so", f"audio_player aufile,{test}/aus.wav", f"audio_source aufile,{test}/ton.wav",
                 f"audio_alert aufile,{test}/alarm.wav"]
+    a = audio or {}
     vorhanden = {p[:-3] for p in os.listdir(ordner)} if ordner and os.path.isdir(ordner) else set()
     for m in ("pipewire", "pulse", "alsa"):
         if m in vorhanden:
-            return [f"module {m}.so", f"audio_player {m},default", f"audio_source {m},default", f"audio_alert {m},default"]
+            aus, ein, klingel = a.get("wiedergabe") or "default", a.get("mikrofon") or "default", a.get("klingelton") or a.get("wiedergabe") or "default"
+            z = [f"module {m}.so", f"audio_player {m},{aus}", f"audio_source {m},{ein}", f"audio_alert {m},{klingel}"]
+            if a.get("klingelton_an", True) is False and stille:
+                z = [f"module {m}.so", "module aufile.so", f"audio_player {m},{aus}", f"audio_source {m},{ein}", f"audio_alert aufile,{stille}"]
+            if a.get("echo", True) and "webrtc_aec" in vorhanden:
+                z.append("module webrtc_aec.so")
+            return z
     return []
 
 
-def konfiguration(ordner: str | None, port: int, test: str | None = None) -> str:
+def konfiguration(ordner: str | None, port: int, test: str | None = None, audio: dict | None = None, stille: str | None = None) -> str:
     zeilen = [f"module_path {ordner}" if ordner else "", "module stdio.so", "module g711.so", "module g722.so", "module account.so",
               "module menu.so", "module ctrl_tcp.so", "module contact.so", "module uuid.so",
               f"ctrl_tcp_listen 127.0.0.1:{port}", "call_max_calls 4", "sip_listen 0.0.0.0:0", "audio_buffer 20-160",
-              *audio_zeilen(ordner, test)]
+              *audio_zeilen(ordner, test, audio, stille)]
     return "\n".join(z for z in zeilen if z) + "\n"
 
 
@@ -147,7 +156,8 @@ class Motor:
     """Startet baresip, hört auf dessen Ereignisse und schickt Befehle."""
 
     def __init__(self, leitungen: list[Leitung], bei_ereignis, kennwort=kennwort_holen, test: str | None = None,
-                 automatisch_annehmen: bool = False, programm: str | None = None):
+                 automatisch_annehmen: bool = False, programm: str | None = None, audio: dict | None = None):
+        self.audio = audio
         self.leitungen, self.bei_ereignis, self.kennwort, self.test = leitungen, bei_ereignis, kennwort, test
         self.automatisch_annehmen = automatisch_annehmen
         self.programm = programm or shutil.which("baresip") or "baresip"
@@ -165,7 +175,7 @@ class Motor:
         self.ordner = Path(tempfile.mkdtemp(prefix="vdphone-", dir=laufzeit if laufzeit and os.path.isdir(laufzeit) else None))
         os.chmod(self.ordner, 0o700)
         port = _freier_port()
-        (self.ordner / "config").write_text(konfiguration(modulordner(), port, self.test), encoding="utf-8")
+        (self.ordner / "config").write_text(konfiguration(modulordner(), port, self.test, self.audio, str(self.ordner / "still.wav")), encoding="utf-8")
         konten = [kontozeile(l, self.kennwort(l), self.automatisch_annehmen) for l in self.leitungen]
         k = self.ordner / "accounts"
         k.touch(mode=0o600)

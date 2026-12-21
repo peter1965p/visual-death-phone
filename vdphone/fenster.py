@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QInputDial
                                QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
                                QWidget, QHeaderView, QAbstractItemView)
 
-from . import engine
+from . import einstellungen, engine
+from .seite_einstellungen import Einstellungen
 from .farben import PALETTEN, stil
 
 ASSETS = Path(__file__).parent / "assets"
@@ -127,7 +128,10 @@ class Fenster(QWidget):
         self.seiten.addWidget(self._anrufliste())
         self.seiten.addWidget(self._wallboard())
         self.seiten.addWidget(self._platzhalter("Kontakte", "Kommt: Kontakte aus Plexora und dem Telefonbuch der FritzBox."))
-        self.seiten.addWidget(self._platzhalter("Einstellungen", "Kommt: Anmeldung an der Telefonanlage, Headset, Töne."))
+        self.einst = Einstellungen(einstellungen.laden())
+        self.einst.uebernehmen.connect(self._audio_uebernehmen)
+        self.einst.leitungen_setzen(self.leitungsliste)
+        self.seiten.addWidget(self.einst)
         aussen.addWidget(self.seiten, 1)
 
         self.takt = QTimer(self)
@@ -538,6 +542,7 @@ class Fenster(QWidget):
         for b in (self.b_halten, self.b_stumm, self.b_weiter):
             b.setEnabled(im)
         self.b_demo.setVisible(not self.live and z in ("bereit", "pause"))
+        self.einst.gespraech_laeuft(z in ("klingelt", "ruft", "gespraech"))
         aktiv = klingelt or ruft or im or z == "nachbearbeitung"
         if aktiv:
             p = self._partner()
@@ -686,9 +691,22 @@ class Fenster(QWidget):
             self.hat_gespraech = False
 
     def _leitung_status(self, konto: str, ok: bool):
-        for i in range(self.leitung.count()):
-            self.leitung.setItemData(i, ok)
+        """Anmeldestand einer Leitung (Konto = SIP-Adresse) merken und anzeigen; ohne Konto-Angabe gilt er für alle."""
+        konten = [k.aor for k in getattr(self.telefon, "konten", [])] if self.live else []
+        if len(konten) == len(self.leitungsliste):
+            self.leitungsliste = [(n, z, ok if (not konto or konten[i] == konto) else o) for i, (n, z, o) in enumerate(self.leitungsliste)]
+        else:
+            self.leitungsliste = [(n, z, ok) for n, z, _ in self.leitungsliste]
+        for i, (_n, _z, o) in enumerate(self.leitungsliste[:self.leitung.count()]):
+            self.leitung.setItemData(i, o)
         self._leitung_punkt()
+        self.einst.leitungen_setzen(self.leitungsliste)
+
+    def _audio_uebernehmen(self, audio: dict):
+        einstellungen.speichern(audio)
+        if self.live:
+            self.s_telefon.setText("Telefon: startet neu …")
+            self.telefon.neustart(audio)
 
     # ---------- Darstellung ----------
     def _modus_wechseln(self):
@@ -725,7 +743,7 @@ def starten() -> int:
     telefon = None
     if konten and shutil.which("baresip"):
         from .telefon import Telefon
-        telefon = Telefon(konten)
+        telefon = Telefon(konten, audio=einstellungen.laden())
     f = Fenster(telefon, leitungen_laden(nur_konten=bool(telefon)), kontakte_laden())
     f.show()
     if telefon:
