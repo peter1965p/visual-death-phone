@@ -1,4 +1,4 @@
-"""Visual Death Phone Agent – Arbeitsplatz des Call-Center-Agenten (Oberflächen-Entwurf mit Demo-Daten)."""
+"""Visual Death Phone Agent – Arbeitsplatz des Call-Center-Agenten."""
 import json
 import shutil
 import sys
@@ -11,6 +11,8 @@ from PySide6.QtGui import QIcon, QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QInputDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
                                QWidget, QHeaderView, QAbstractItemView)
+
+from . import __version__
 
 from . import einstellungen, engine
 from . import plexora as px
@@ -209,7 +211,7 @@ class Fenster(QWidget):
         self.s_telefon = label("Telefon: Demo", "dim")
         sv.addWidget(self.s_telefon)
         v.addWidget(st)
-        v.addWidget(label("Version 0.0.1 · Entwurf", "dim"))
+        v.addWidget(label(f"Version {__version__}", "dim"))
         return s
 
     def seiten_wechseln(self, i: int):

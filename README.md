@@ -2,7 +2,7 @@
 
 Call-Center für Plexora: Telefonanlage (Asterisk), Arbeitsplatz-App für Agenten (Visual Death Phone Agent) und Anbindung an Plexora.
 
-## Oberfläche (Entwurf, Demo-Daten)
+## Oberfläche
 ![Arbeitsplatz](docs/arbeitsplatz.png)
 ![Wallboard](docs/wallboard.png)
 

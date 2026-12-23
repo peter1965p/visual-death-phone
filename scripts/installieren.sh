@@ -13,7 +13,7 @@ Comment=Arbeitsplatz für Call-Center-Agenten
 Exec=sh -c 'cd "$ORT" && exec python3 -m vdphone'
 Icon=$HOME/.local/share/icons/hicolor/256x256/apps/visual-death-phone.png
 Terminal=false
-Categories=Network;Telephony;
+Categories=Office;Telephony;
 StartupWMClass=visual-death-phone
 EOT
 echo "Starter eingerichtet."

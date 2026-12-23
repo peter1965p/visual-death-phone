@@ -150,3 +150,14 @@ class LiveBetrieb(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VersionTest(unittest.TestCase):
+    def test_seitenleiste_zeigt_die_echte_version_ohne_entwurf(self):
+        from vdphone import __version__
+        from vdphone.fenster import __version__ as angezeigt
+        self.assertEqual(angezeigt, __version__)
+        self.assertNotIn("Entwurf", (Path(__file__).parent.parent / "vdphone" / "fenster.py").read_text())
+
+    def test_startmenue_gruppe_ist_buero(self):
+        self.assertIn("Categories=Office;", (Path(__file__).parent.parent / "scripts" / "installieren.sh").read_text())
